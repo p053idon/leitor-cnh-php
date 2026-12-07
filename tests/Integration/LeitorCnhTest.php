@@ -86,6 +86,36 @@ final class LeitorCnhTest extends TestCase
         self::assertSame('01234567807', $cnh->numeroRegistro);
     }
 
+    /**
+     * Como a CNH-e oficial: a camada de texto do PDF só tem o cabeçalho e o
+     * aviso do Serpro; a CNH em si é imagem embutida.
+     */
+    public function testCnhDigitalComTextoSoNoCabecalho(): void
+    {
+        $this->exigirOcr();
+        if (!\extension_loaded('gd')) {
+            self::markTestSkipped('GD indisponível.');
+        }
+        $png = $this->temporario('png');
+        if (!GeradorCnhFicticia::imagem((string) file_get_contents(__DIR__ . '/../fixtures/cnh_2022_pdftotext.txt'), $png)) {
+            self::markTestSkipped('Fonte indisponível.');
+        }
+        $pdf = $this->temporario('pdf');
+        self::pdfComImagem($png, $pdf, [
+            'REPUBLICA FEDERATIVA DO BRASIL - SECRETARIA NACIONAL DE TRANSITO - SENATRAN',
+            'Documento assinado com certificado digital em conformidade com a Medida Provisoria',
+            'Sua validade podera ser confirmada por meio do programa Assinador Serpro.',
+        ]);
+
+        $cnh = (new LeitorCnh())->ler($pdf);
+
+        self::assertSame('ocr', $cnh->origem);
+        self::assertSame('ANA BEATRIZ SOUZA LIMA', $cnh->nome);
+        self::assertSame('111.444.777-35', $cnh->cpf);
+        self::assertSame('98765432109', $cnh->numeroRegistro);
+        self::assertSame('FERNANDA SOUZA LIMA', $cnh->nomeMae);
+    }
+
     public function testRejeitaFormatoNaoSuportado(): void
     {
         $txt = $this->temporario('txt');
@@ -119,7 +149,10 @@ final class LeitorCnhTest extends TestCase
     /**
      * Monta um PDF de uma página com a imagem JPEG embutida (simula um scan).
      */
-    private static function pdfComImagem(string $png, string $destino): void
+    /**
+     * @param list<string> $linhasDeTexto texto opcional (camada de texto) no topo da página
+     */
+    private static function pdfComImagem(string $png, string $destino, array $linhasDeTexto = []): void
     {
         $img = imagecreatefrompng($png);
         ob_start();
@@ -127,14 +160,25 @@ final class LeitorCnhTest extends TestCase
         $jpeg = (string) ob_get_clean();
         $l = imagesx($img);
         $a = imagesy($img);
+        $alturaTexto = \count($linhasDeTexto) * 20;
         $conteudo = "q {$l} 0 0 {$a} 0 0 cm /Im1 Do Q\n";
+        if ($linhasDeTexto !== []) {
+            $conteudo .= "BT /F1 12 Tf\n";
+            foreach ($linhasDeTexto as $i => $linha) {
+                $y = $a + $alturaTexto - 16 - $i * 20;
+                $conteudo .= "1 0 0 1 20 {$y} Tm (" . str_replace(['(', ')'], ['\\(', '\\)'], $linha) . ") Tj\n";
+            }
+            $conteudo .= "ET\n";
+        }
+        $a2 = $a + $alturaTexto;
 
         $objetos = [
             '<< /Type /Catalog /Pages 2 0 R >>',
             '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {$l} {$a}] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {$l} {$a2}] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> /Font << /F1 6 0 R >> >> >>",
             '<< /Length ' . \strlen($conteudo) . " >>\nstream\n{$conteudo}endstream",
             "<< /Type /XObject /Subtype /Image /Width {$l} /Height {$a} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " . \strlen($jpeg) . " >>\nstream\n{$jpeg}\nendstream",
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
         ];
         $pdf = "%PDF-1.4\n";
         $offsets = [];

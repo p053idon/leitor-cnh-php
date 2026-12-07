@@ -3,8 +3,10 @@
 Extrai os dados da Carteira Nacional de Habilitação para preencher automaticamente
 um formulário de cadastro. Aceita:
 
-- **PDF nativo** (CNH Digital exportada da Carteira Digital de Trânsito): o texto é lido direto do PDF, sem OCR — rápido e exato;
-- **PDF escaneado** (só imagem): as páginas são convertidas em imagem e passam por OCR;
+- **PDF com texto** (gerado por sistema): o texto é lido direto do PDF, sem OCR — rápido e exato;
+- **CNH-e oficial** (PDF exportado da Carteira Digital de Trânsito): nesse PDF a camada de texto só tem o cabeçalho e o aviso do Serpro;
+  a CNH em si (frente, verso e legenda/MRZ) são imagens embutidas, que o leitor extrai na resolução original e passa pelo OCR;
+- **PDF escaneado** (só imagem): as imagens/páginas passam por OCR;
 - **Foto da CNH** (JPG, PNG, WEBP): OCR com correção de orientação (EXIF e tentativas de 90°/180°/270°), ampliação e contraste.
 
 Funciona com o **modelo antigo (2017, verde)** e o **modelo novo (2022)**, inclusive lendo a MRZ do verso.
@@ -16,7 +18,7 @@ Funciona com o **modelo antigo (2017, verde)** e o **modelo novo (2022)**, inclu
 - `tesseract-ocr` + `tesseract-ocr-por` para fotos (ou Google Cloud Vision, ver abaixo)
 
 ```bash
-sudo apt-get install poppler-utils tesseract-ocr tesseract-ocr-por php-gd php-intl
+sudo apt-get install poppler-utils tesseract-ocr tesseract-ocr-por php-gd php-intl php-mbstring php-xml
 ```
 
 ```bash
@@ -106,10 +108,13 @@ Outro motor pode ser plugado implementando `LeitorCnh\Ocr\OcrEngine` e passando 
 
 ## Como funciona
 
-1. **Extração de texto** — `pdftotext -layout` para PDFs (preserva as colunas); OCR para imagens e PDFs escaneados.
+1. **Extração de texto** — `pdftotext -layout` para PDFs (preserva as colunas); OCR para fotos e para as imagens
+   embutidas no PDF (`pdfimages`), ou para a página renderizada (`pdftoppm`) quando não há imagens.
    No OCR, a imagem é tratada (escala de cinza, contraste, ampliação), lida com 3 modos de segmentação do Tesseract
-   e, se a leitura vier fraca, girada; fica a leitura que gerou mais campos válidos.
+   e, se a leitura vier fraca, girada. Cada modo acerta campos diferentes, então os resultados são combinados
+   **por votação campo a campo**: vence o valor em que mais leituras concordam.
 2. **Interpretação** (`src/Parser/CnhParser.php`), do mais para o menos confiável:
+   - descarta a legenda trilíngue da CNH-e ("Nome e Sobrenome / Name and Surname / Nombre y Apellidos…") e as linhas da MRZ;
    - rótulo + coluna: localiza `NOME`, `CPF`, `VALIDADE`… e lê o valor que está logo abaixo, na mesma coluna (`Grade.php`);
    - padrões validados: CPF e nº de registro com dígito verificador, datas reais;
    - MRZ do verso (modelo 2022) para nome, nascimento e validade;

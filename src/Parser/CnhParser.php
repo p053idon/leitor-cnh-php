@@ -27,7 +27,7 @@ final class CnhParser
      */
     private const ROTULOS = [
         '_cabecalho' => 'REPUBLICA\s+FEDERATIVA[A-Z ]*|MINISTERIO[A-Z ]*|(?:DEPARTAMENTO|SECRETARIA)\s+NACIONAL[A-Z ]*|CARTEIRA\s+NACIONAL\s+DE\s+HABILITACAO|DRIVER\'?S?\s+LICEN[CS]E|PERMISO\s+DE\s+CONDUCCION|\b(?:SENATRAN|DENATRAN|CONTRAN)\b',
-        '_assinatura' => 'ASSINATURA\s+DO\s+(?:PORTADOR|EMISSOR)|VALIDA\s+EM\s+TODO\s+O\s+TERRITORIO\s+NACIONAL|DOCUMENTO\s+ASSINADO[A-Z ]*|QR\s*-?\s*CODE',
+        '_assinatura' => 'ASSINATURA\s+DO\s+(?:PORTADOR|EMISSOR)|VALIDA\s+EM\s+TODO\s+O\s+TERRITORIO\s+NACIONAL|DOCUMENTO\s+ASSINADO[A-Z ]*|ASSINADO\s+DIGITALMENTE|DEPARTAMENTO\s+ESTADUAL\s+DE\s+TRANSITO|QR\s*-?\s*CODE',
         'nascimento_local' => 'DATA\s*,?\s*LOCAL\s+E\s+UF\s+DE\s+NASC(?:IMENTO)?',
         'data_nascimento' => 'DATA\s*(?:DE\s*)?NASC(?:IMENTO|\.)?',
         'data_emissao' => 'DATA\s*(?:DE\s*)?EMISS(?:AO|\.)?',
@@ -46,6 +46,13 @@ final class CnhParser
         'nacionalidade' => '\bNACIONALIDADE\b',
     ];
 
+    /**
+     * Palavras dos rótulos em inglês/espanhol. A CNH-e traz uma legenda em
+     * letra miúda com todos os rótulos nas três línguas; essas linhas não têm
+     * dados e confundem a leitura, então são descartadas.
+     */
+    private const LEGENDA = '\\b(?:SURNAME|APELLIDOS|FIRST\\s+DRIVER|PRIMERA\\s+LICENCIA|DATE\\s+AND\\s+PLACE|PLACE\\s+OF\\s+BIRTH|FECHA|ISSUING|EXPIRATION|VALIDO\\s+HASTA|IDENTITY\\s+DOCUMENT|IDENTIFICACION|EXPEDIDORA|AUTHORITY|LICENSE\\s+(?:NUMBER|CLASS)|NUMERO\\s+DE\\s+PERMISO|PERMISOS|NATIONALITY|NACIONALIDAD|F[IL]{1,2}[IL]?ATION|FILIACION|OBSE[RN]VATIONS?|OBSERVACIONES|LUGAR)\\b';
+
     private const CATEGORIAS = ['AB', 'AC', 'AD', 'AE', 'A', 'B', 'C', 'D', 'E'];
 
     private const REGEX_DATA = '(?<!\d)([0-3]\d)\s?[\/.\-]\s?([01]\d)\s?[\/.\-]\s?((?:19|20)\d{2})(?!\d)';
@@ -59,13 +66,14 @@ final class CnhParser
 
     public function parse(string $textoOriginal): CnhData
     {
-        $this->texto = Texto::normalizar($textoOriginal);
+        $normalizado = Texto::normalizar($textoOriginal);
+        $mrz = (new MrzParser())->parse($normalizado);
+
+        $this->texto = self::removerRuido($normalizado);
         $this->grade = new Grade($this->texto, self::ROTULOS);
         $this->cnh = new CnhData();
         $this->cnh->textoBruto = $textoOriginal;
         $this->datasUsadas = [];
-
-        $mrz = (new MrzParser())->parse($this->texto);
 
         $this->extrairNome($mrz);
         $this->extrairCpf();
@@ -82,9 +90,10 @@ final class CnhParser
         $this->extrairNacionalidade($mrz);
 
         $this->aplicarMrz($mrz);
+        $this->verificarCoerenciaDatas();
         $this->inferirDatasFaltantes();
         $this->detectarModelo($mrz);
-        $this->validar();
+        $this->revalidar($this->cnh);
 
         return $this->cnh;
     }
@@ -148,13 +157,22 @@ final class CnhParser
 
     private function extrairRg(): void
     {
+        // Fica com o primeiro candidato completo (número + órgão + UF); se
+        // nenhum for completo, com o primeiro que tiver número.
+        $escolhido = null;
         foreach ($this->candidatos('doc_identidade') as $candidato) {
             $rg = self::comoRg($candidato);
-            if ($rg !== null) {
-                [$this->cnh->rgNumero, $this->cnh->rgOrgaoEmissor, $this->cnh->rgUf] = $rg;
-
-                return;
+            if ($rg === null) {
+                continue;
             }
+            if ($rg[1] !== null && $rg[2] !== null) {
+                $escolhido = $rg;
+                break;
+            }
+            $escolhido ??= $rg;
+        }
+        if ($escolhido !== null) {
+            [$this->cnh->rgNumero, $this->cnh->rgOrgaoEmissor, $this->cnh->rgUf] = $escolhido;
         }
     }
 
@@ -183,7 +201,7 @@ final class CnhParser
     private function extrairFiliacao(): void
     {
         $nomes = [];
-        foreach ($this->grade->valores('filiacao', 4) as $ocorrencia) {
+        foreach ($this->grade->valores('filiacao', 4, 6) as $ocorrencia) {
             $linhas = $ocorrencia['abaixo'];
             if ($ocorrencia['mesmaLinha'] !== '') {
                 array_unshift($linhas, $ocorrencia['mesmaLinha']);
@@ -244,9 +262,23 @@ final class CnhParser
 
     private function extrairCategoria(): void
     {
-        $regex = '/(?<![A-Z])(' . implode('|', self::CATEGORIAS) . ')(?![A-Z])/';
+        $categorias = implode('|', self::CATEGORIAS);
+
+        // Modelo 2022: CPF, nº de registro e categoria ficam na mesma linha. É o
+        // padrão mais seguro, e o OCR às vezes perde a linha dos rótulos.
+        if ($this->cnh->cpf !== null) {
+            $cpfRegex = implode('\\D?', str_split(Texto::digitos($this->cnh->cpf), 3));
+            if (preg_match('/' . $cpfRegex . '\\s+\\W?\\d{9,11}\\W?\\s+\\W?(' . $categorias . ')(?![A-Z])/', $this->texto, $m)) {
+                $this->cnh->categoria = $m[1];
+
+                return;
+            }
+        }
+
+        // Letra solta, nunca dentro de parênteses ("BRASILEIRO(A)").
+        $regex = '/(?<![A-Z(])(' . $categorias . ')(?![A-Z)])/';
         foreach ($this->candidatos('categoria') as $candidato) {
-            $candidato = preg_replace('/\bACC\b/', ' ', $candidato) ?? $candidato;
+            $candidato = preg_replace('/\\bACC\\b/', ' ', $candidato) ?? $candidato;
             if (preg_match($regex, $candidato, $m)) {
                 $this->cnh->categoria = $m[1];
 
@@ -255,7 +287,7 @@ final class CnhParser
         }
 
         // OCR sem colunas: categoria logo depois do rótulo "CAT. HAB.".
-        if (preg_match('/CAT(?:EGORIA|\.)?\s*(?:DE\s*)?HAB(?:ILITACAO|\.)?[^A-Z0-9]{0,40}?(?:ACC\s+)?(' . implode('|', self::CATEGORIAS) . ')(?![A-Z])/s', $this->texto, $m)) {
+        if (preg_match('/CAT(?:EGORIA|\\.)?\\s*(?:DE\\s*)?HAB(?:ILITACAO|\\.)?[^A-Z0-9(]{0,40}?(?:ACC\\s+)?(' . $categorias . ')(?![A-Z)])/s', $this->texto, $m)) {
             $this->cnh->categoria = $m[1];
         }
     }
@@ -269,8 +301,11 @@ final class CnhParser
                 if ($ocorrencia['mesmaLinha'] !== '') {
                     array_unshift($partes, $ocorrencia['mesmaLinha']);
                 }
+                // Linhas só com letras soltas ("E Y") são ruído do OCR.
+                $partes = array_filter($partes, static fn (string $p): bool => preg_match('/[A-Z0-9]{2,}/', $p) === 1);
                 $valor = Texto::limpar(implode(' ', $partes));
-                if ($valor === '' || ($rotulo !== 'observacoes' && (\strlen($valor) > 12 || $valor === $this->cnh->categoria))) {
+                if ($valor === '' || ($rotulo !== 'observacoes'
+                    && (\strlen($valor) > 12 || \in_array($valor, self::CATEGORIAS, true) || preg_match('/\\d/', $valor)))) {
                     continue;
                 }
                 $this->cnh->{$propriedade} = $valor;
@@ -296,8 +331,13 @@ final class CnhParser
     private function extrairLocalEmissao(): void
     {
         foreach ($this->candidatos('local') as $candidato) {
+            if (preg_match('/HTTP|WWW|\.(?:GOV|COM|BR)\b/', $candidato)) {
+                continue;
+            }
+            // Descarta números da mesma linha (no verso da CNH-e o nº do formulário fica ao lado).
+            $candidato = preg_replace('/\S*\d\S*/', ' ', $candidato) ?? $candidato;
             [$cidade, $uf] = self::cidadeUf($candidato);
-            if ($uf !== null || $cidade !== null) {
+            if ($uf !== null) { // impresso sempre como "CIDADE, UF"
                 $this->cnh->localEmissao = $cidade;
                 $this->cnh->ufEmissao = $uf;
 
@@ -315,7 +355,7 @@ final class CnhParser
             $valor = Texto::limpar(preg_replace('/[^A-Z() ]/', '', $candidato));
             $valor = preg_replace('/\s*\(\s*/', '(', $valor) ?? $valor;
             $valor = preg_replace('/\s*\)/', ')', $valor) ?? $valor;
-            if ($valor !== '') {
+            if (preg_match('/BRASILEIR|ESTRANGEIR|NATURALIZAD/', $valor)) {
                 $this->cnh->nacionalidade = $valor;
 
                 return;
@@ -386,6 +426,13 @@ final class CnhParser
             $preencher('dataEmissao', $restantes[0]);
         } elseif (\in_array('dataPrimeiraHabilitacao', $faltantes, true) && \count($restantes) === 1 && $this->cnh->dataEmissao !== null) {
             $preencher('dataPrimeiraHabilitacao', $restantes[0]);
+        } elseif (\in_array('dataPrimeiraHabilitacao', $faltantes, true) && \count($restantes) === 1 && $this->cnh->dataValidade !== null) {
+            // A CNH vale no máximo 10 anos a partir da emissão: uma data mais
+            // antiga que isso só pode ser a 1ª habilitação.
+            $limite = (new \DateTimeImmutable($this->cnh->dataValidade))->modify('-10 years -1 month')->format('Y-m-d');
+            if ($restantes[0] < $limite) {
+                $preencher('dataPrimeiraHabilitacao', $restantes[0]);
+            }
         }
 
         if ($inferidos !== []) {
@@ -411,6 +458,35 @@ final class CnhParser
             $this->cnh->modelo = '2017';
         }
     }
+
+    /**
+     * (Re)gera os avisos de validação. Pode ser chamado de novo depois que o
+     * CnhData for completado com outras leituras.
+     */
+    public function revalidar(CnhData $cnh): void
+    {
+        $cnh->avisos = array_values(array_filter(
+            $cnh->avisos,
+            static function (string $aviso): bool {
+                foreach (self::AVISOS_VALIDACAO as $prefixo) {
+                    if (str_starts_with($aviso, $prefixo)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        ));
+
+        $anterior = $this->cnh ?? null;
+        $this->cnh = $cnh;
+        $this->validar();
+        if ($anterior !== null) {
+            $this->cnh = $anterior;
+        }
+    }
+
+    private const AVISOS_VALIDACAO = ['CPF com dígito', 'Nº de registro da CNH com', 'CNH vencida', 'Data da 1ª habilitação anterior', 'Não encontrado'];
 
     private function validar(): void
     {
@@ -439,7 +515,54 @@ final class CnhParser
         }
     }
 
+    /**
+     * Datas incoerentes (emissão depois da validade, emissão no futuro…) são
+     * descartadas para que a dedução cronológica tente de novo.
+     */
+    private function verificarCoerenciaDatas(): void
+    {
+        $hoje = date('Y-m-d');
+        $c = $this->cnh;
+        $descartadas = [];
+
+        if ($c->dataEmissao !== null && ($c->dataEmissao > $hoje || ($c->dataValidade !== null && $c->dataEmissao >= $c->dataValidade))) {
+            $descartadas[] = $c->dataEmissao;
+            $c->dataEmissao = null;
+        }
+        if ($c->dataPrimeiraHabilitacao !== null && ($c->dataPrimeiraHabilitacao > $hoje
+            || ($c->dataNascimento !== null && $c->dataPrimeiraHabilitacao <= $c->dataNascimento))) {
+            $descartadas[] = $c->dataPrimeiraHabilitacao;
+            $c->dataPrimeiraHabilitacao = null;
+        }
+        if ($descartadas !== []) {
+            // A data descartada pode ser de outro campo: libera para a dedução.
+            $this->datasUsadas = array_values(array_diff($this->datasUsadas, $descartadas));
+            foreach (['dataNascimento', 'dataValidade', 'dataEmissao', 'dataPrimeiraHabilitacao'] as $campo) {
+                if ($c->{$campo} !== null) {
+                    $this->datasUsadas[] = $c->{$campo};
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------- utilidades
+
+    /**
+     * Apaga (mantendo a numeração das linhas) a legenda trilíngue da CNH-e e
+     * as linhas da MRZ, que só servem ao MrzParser.
+     */
+    private static function removerRuido(string $texto): string
+    {
+        $linhas = explode("\n", $texto);
+        foreach ($linhas as $i => $linha) {
+            $compacta = str_replace(' ', '', $linha);
+            if (preg_match('/' . self::LEGENDA . '/', $linha) || str_contains($compacta, '<<')) {
+                $linhas[$i] = '';
+            }
+        }
+
+        return implode("\n", $linhas);
+    }
 
     /**
      * Valores candidatos de um rótulo: primeiro o texto ao lado, depois o de baixo.
@@ -474,6 +597,13 @@ final class CnhParser
 
         if (\strlen($texto) < 5 || substr_count($texto, ' ') < 1) {
             return null;
+        }
+        // Cada palavra é um conector (DA, DE, DOS, E…) ou tem 3+ letras;
+        // isso descarta ruído do OCR como "CA TO TO TOM".
+        foreach (explode(' ', $texto) as $palavra) {
+            if (\strlen($palavra) < 3 && !\in_array($palavra, ['DA', 'DE', 'DI', 'DO', 'DU', 'E', 'D\'', 'LA', 'EL', 'DEL', 'VAN', 'VON'], true)) {
+                return null;
+            }
         }
         foreach (array_keys(self::ROTULOS) as $rotulo) {
             if (preg_match('/^(?:' . self::ROTULOS[$rotulo] . ')$/', $texto)) {
@@ -513,7 +643,11 @@ final class CnhParser
             $orgao = array_pop($tokens);
         }
 
-        $numero = implode('', $tokens);
+        // Ruído antes do número (letras soltas vindas da foto, por exemplo).
+        while (\count($tokens) > 1 && !preg_match('/\\d/', $tokens[0])) {
+            array_shift($tokens);
+        }
+        $numero = preg_replace("/^[^A-Z0-9]+|[^A-Z0-9]+$/", '', implode('', $tokens)) ?? '';
         if (preg_match('/\d{3,}/', self::corrigirDigitosOcr($numero)) !== 1) {
             return null;
         }
@@ -527,10 +661,12 @@ final class CnhParser
     private static function cidadeUf(string $texto): array
     {
         $texto = Texto::limpar(preg_replace('/[^A-Z\' ,\/\-]/', ' ', $texto));
+        $texto = preg_replace('/^(?:[A-Z]{1,2}\)? )+/', '', $texto) ?? $texto; // ruído do OCR na margem
         if ($texto === '') {
             return [null, null];
         }
-        if (preg_match('/^(.*?)[\s,\/\-]+(' . Uf::regex() . ')$/', $texto, $m)) {
+        if (preg_match('/^([A-Z\' ]+?)\s*[,\/\-]\s*(' . Uf::regex() . ')(?![A-Z])/', $texto, $m)
+            || preg_match('/^(.*?)[\s,\/\-]+(' . Uf::regex() . ')$/', $texto, $m)) {
             $cidade = Texto::limpar($m[1]);
 
             return [$cidade !== '' ? $cidade : null, $m[2]];

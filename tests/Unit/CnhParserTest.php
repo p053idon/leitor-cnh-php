@@ -90,9 +90,50 @@ final class CnhParserTest extends TestCase
         self::assertSame(1.0, (float) $dados['completude']);
     }
 
+    /**
+     * Texto real do OCR de uma CNH-e (PDF oficial), com os dados trocados por
+     * fictícios: legenda trilíngue, ruído da foto, linha de rótulos perdida e
+     * data de emissão mal lida ("1/3/2024").
+     */
+    public function testCnhDigitalComLegendaTrilingueERuido(): void
+    {
+        $cnh = (new CnhParser())->parse((string) file_get_contents(__DIR__ . '/../fixtures/cnh_e_2022_ocr.txt'));
+        $dados = $cnh->toArray();
+
+        $esperado = [
+            'nome' => 'MARCOS ANTONIO RIBEIRO',
+            'cpf' => '529.982.247-25',
+            'data_nascimento' => '1985-07-10',
+            'local_nascimento' => 'JOINVILLE',
+            'uf_nascimento' => 'SC',
+            'nacionalidade' => 'BRASILEIRO(A)',
+            'rg_numero' => '00007654321',
+            'rg_orgao_emissor' => 'SSP',
+            'rg_uf' => 'SC',
+            'nome_pai' => 'PAULO RIBEIRO',
+            'nome_mae' => 'SANDRA LUCIA ANTONIO RIBEIRO',
+            'cnh_numero_registro' => '04567891230',
+            'cnh_categoria' => 'AE',
+            'cnh_acc' => null,
+            'cnh_data_primeira_habilitacao' => '2005-09-22',
+            'cnh_data_emissao' => null, // mal lida pelo OCR: melhor vazio do que errado
+            'cnh_data_validade' => '2034-03-14',
+            'cnh_observacoes' => 'EAR',
+            'cnh_local_emissao' => 'BLUMENAU',
+            'cnh_uf_emissao' => 'SC',
+            'cnh_modelo' => '2022',
+        ];
+        foreach ($esperado as $campo => $valor) {
+            self::assertSame($valor, $dados[$campo], "Campo {$campo}");
+        }
+
+        // Nada da legenda em inglês/espanhol pode vazar para os campos.
+        self::assertDoesNotMatchRegularExpression('/SURNAME|FILIATION|OBSERVATIONS|NATIONALITY|LUGAR/', json_encode($dados));
+    }
+
     public function testUsaMrzQuandoFaltamRotulos(): void
     {
-        $texto = "I<BRA0987654321<<<<<<<<<<<<<<<\n9307224F3402044BRA<<<<<<<<<<<6\nLIMA<<ANA<BEATRIZ<SOUZA<<<<<<<\n";
+        $texto = "I<BRA0987654321<<<<<<<<<<<<<<<\n9307224F3402044BRA<<<<<<<<<<<6\nANA<<BEATRIZ<SOUZA<LIMA<<<<<<<\n";
         $cnh = (new CnhParser())->parse($texto);
 
         self::assertSame('ANA BEATRIZ SOUZA LIMA', $cnh->nome);

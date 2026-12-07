@@ -94,8 +94,12 @@ final class Grade
                 $proximo = $daLinha[$k + 1]['inicio'] ?? PHP_INT_MAX;
                 $mesmaLinha = substr($this->linhas[$i], $rotulo['fim'], $proximo === PHP_INT_MAX ? null : $proximo - $rotulo['fim']);
 
+                // Ao lado do rótulo só vale o que vem logo depois dele; o que está
+                // além de um espaço grande é de outra coluna (ou ruído).
+                $mesmaLinha = preg_match('/^\s{0,3}[:\-]?\s{0,3}(\S.*?)(?:\s{4,}|$)/', (string) $mesmaLinha, $m) ? $m[1] : '';
+
                 $resultado[] = [
-                    'mesmaLinha' => self::limparTrecho((string) $mesmaLinha),
+                    'mesmaLinha' => self::limparTrecho($mesmaLinha),
                     'abaixo' => $this->valoresAbaixo($i, $k, $maxLinhas, $alcance),
                     'linha' => $i,
                 ];
@@ -175,7 +179,11 @@ final class Grade
             }
 
             $pedacos = [];
-            $celulas = self::celulas($linha);
+            // Números soltos ("4c", "9", "12") são numeração de rótulos, não valores.
+            $celulas = array_values(array_filter(
+                self::celulas($linha),
+                static fn (array $c): bool => preg_match('/^\d{1,2}[A-D]?$/', $c[0]) !== 1
+            ));
             if (\count($celulas) === 1 && \count($rotulosDaLinha) > 1
                 && $this->quantasColunas($rotulosDaLinha, $celulas[0][1], $celulas[0][2]) > 1) {
                 // Texto sem alinhamento (OCR com espaço simples): uma única célula
@@ -185,6 +193,10 @@ final class Grade
                 if (\count($partes) === \count($rotulosDaLinha)) {
                     $pedacos[] = $partes[$k];
                 }
+            } elseif (\count($rotulosDaLinha) > 1 && \count($celulas) === \count($rotulosDaLinha)) {
+                // Um valor por rótulo: a ordem resolve, mesmo que o OCR tenha
+                // deslocado as colunas.
+                $pedacos[] = $celulas[$k][0];
             } else {
                 foreach ($celulas as [$texto, $cIni, $cFim]) {
                     if ($this->colunaDaCelula($rotulosDaLinha, $cIni, $cFim) === $k) {
@@ -199,9 +211,6 @@ final class Grade
                 if (\count($valores) >= $maxLinhas) {
                     break;
                 }
-            } elseif ($valores !== []) {
-                // Campo de várias linhas termina quando a coluna fica vazia.
-                break;
             }
         }
 

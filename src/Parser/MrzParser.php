@@ -9,7 +9,7 @@ namespace LeitorCnh\Parser;
  * caracteres) presente no verso da CNH modelo 2022.
  *
  * Linha 2: AAMMDD nascimento + DV + sexo + AAMMDD validade + DV + nacionalidade
- * Linha 3: SOBRENOME<<PRENOMES
+ * Linha 3: PRENOME<<DEMAIS<NOMES (na CNH, na ordem normal do nome)
  */
 final class MrzParser
 {
@@ -51,9 +51,9 @@ final class MrzParser
 
             $linhaNome = $linhas[$idx + 1] ?? null;
             if ($linhaNome !== null && preg_match('/^([A-Z<]+?)<<([A-Z<]+)$/', rtrim($linhaNome, '<'), $n)) {
-                $sobrenome = trim(str_replace('<', ' ', $n[1]));
-                $prenomes = trim(str_replace('<', ' ', $n[2]));
-                $nome = trim(preg_replace('/\s+/', ' ', $prenomes . ' ' . $sobrenome) ?? '');
+                // Na CNH a MRZ traz o nome na ordem normal: "DIEGO<<BERNARDO<COSTA"
+                // (prenome << demais nomes), ao contrário do passaporte.
+                $nome = trim(preg_replace('/\s+/', ' ', str_replace('<', ' ', $n[1] . ' ' . $n[2])) ?? '');
                 if ($nome !== '') {
                     $dados['nome'] = $nome;
                 }
