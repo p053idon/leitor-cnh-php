@@ -22,4 +22,4 @@
 
         I<BRA0987654321<<<<<<<<<<<<<<<
         9307224F3402044BRA<<<<<<<<<<<6
-        LIMA<<ANA<BEATRIZ<SOUZA<<<<<<<
+        ANA<<BEATRIZ<SOUZA<LIMA<<<<<<<

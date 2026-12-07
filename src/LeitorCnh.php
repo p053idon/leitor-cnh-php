@@ -125,7 +125,7 @@ final class LeitorCnh
 
     private function lerPdf(string $caminho): CnhData
     {
-        $melhor = null;
+        $doTexto = null;
 
         $texto = '';
         try {
@@ -135,92 +135,141 @@ final class LeitorCnh
         }
 
         if (preg_match_all('/[A-Za-z]/', $texto) >= 40) {
-            $melhor = $this->parser->parse($texto);
-            $melhor->origem = 'pdf_texto';
-            if ($melhor->completude() >= self::COMPLETUDE_MINIMA) {
-                return $melhor;
+            $doTexto = $this->parser->parse($texto);
+            $doTexto->origem = 'pdf_texto';
+            if ($doTexto->completude() >= self::COMPLETUDE_MINIMA) {
+                return $doTexto;
             }
         }
 
-        // PDF escaneado (ou texto insuficiente): OCR de cada página.
-        $paginas = $this->pdf->paginasComoImagens($caminho);
+        // Texto insuficiente (CNH-e oficial, PDF escaneado): OCR das imagens.
+        // Primeiro as imagens embutidas (resolução original, já na posição
+        // certa); se não houver, a página renderizada.
+        $pastas = [];
         try {
-            $textos = [];
-            foreach ($paginas['imagens'] as $imagem) {
-                [$textoPagina] = $this->melhorLeituraImagem($imagem);
-                if ($textoPagina !== null) {
-                    $textos[] = $textoPagina;
+            $extraidas = $this->pdf->imagensEmbutidas($caminho);
+            $pastas[] = $extraidas['pasta'];
+            $imagens = $extraidas['imagens'];
+            $girar = false;
+            if ($imagens === []) {
+                $paginas = $this->pdf->paginasComoImagens($caminho);
+                $pastas[] = $paginas['pasta'];
+                $imagens = $paginas['imagens'];
+                $girar = true;
+            }
+
+            $leiturasPorImagem = [];
+            foreach ($imagens as $imagem) {
+                $leituras = $this->ocrImagem($imagem, $girar);
+                if ($leituras !== []) {
+                    $leiturasPorImagem[] = $leituras;
                 }
             }
         } finally {
-            ArquivoTemporario::remover($paginas['pasta']);
-        }
-
-        if ($textos !== []) {
-            // Frente e verso podem estar em páginas diferentes: interpreta tudo junto.
-            $porOcr = $this->parser->parse(implode("\n\n", $textos));
-            $porOcr->origem = 'ocr';
-            if ($melhor === null || self::pontuacao($porOcr) > self::pontuacao($melhor)) {
-                $melhor = $porOcr;
+            foreach ($pastas as $pasta) {
+                ArquivoTemporario::remover($pasta);
             }
         }
 
-        if ($melhor === null) {
+        if ($leiturasPorImagem === []) {
+            if ($doTexto !== null) {
+                return $doTexto;
+            }
             throw new ExtracaoException('Não foi possível ler texto do PDF.');
         }
 
-        return $melhor;
-    }
-
-    private function lerImagem(string $caminho): CnhData
-    {
-        [$texto, $cnh] = $this->melhorLeituraImagem($caminho);
-        if ($cnh === null || $texto === null) {
-            throw new ExtracaoException('O OCR não reconheceu texto na imagem.');
+        // Frente, verso e legenda/MRZ são imagens diferentes: cada leitura
+        // completa junta a mesma variação de OCR de todas as imagens.
+        $textos = [];
+        $variacoes = max(array_map('count', $leiturasPorImagem));
+        for ($i = 0; $i < $variacoes; $i++) {
+            $partes = [];
+            foreach ($leiturasPorImagem as $leituras) {
+                $partes[] = $leituras[min($i, \count($leituras) - 1)];
+            }
+            $textos[] = implode("\n\n", $partes);
         }
-        $cnh->origem = 'ocr';
+
+        $cnh = $this->combinar($textos);
+        if ($doTexto !== null && self::pontuacao($doTexto) > self::pontuacao($cnh)) {
+            return $doTexto;
+        }
 
         return $cnh;
     }
 
-    /**
-     * Roda o OCR (com variações de configuração e rotação) e fica com a
-     * leitura que gerou mais campos válidos.
-     *
-     * @return array{0: ?string, 1: ?CnhData}
-     */
-    private function melhorLeituraImagem(string $caminho): array
+    private function lerImagem(string $caminho): CnhData
     {
-        $melhorTexto = null;
-        $melhorCnh = null;
+        $textos = $this->ocrImagem($caminho, true);
+        if ($textos === []) {
+            throw new ExtracaoException('O OCR não reconheceu texto na imagem.');
+        }
+
+        return $this->combinar($textos);
+    }
+
+    /**
+     * Roda o OCR na imagem e devolve as leituras (uma por configuração do
+     * motor). Com $girar, testa rotações até achar a orientação que gera
+     * campos válidos.
+     *
+     * @return list<string>
+     */
+    private function ocrImagem(string $caminho, bool $girar): array
+    {
+        $usarGd = $this->preProcessador->disponivel();
+        $rotacoes = $girar && $usarGd ? [0, 90, 270, 180] : [0];
+
+        $melhores = [];
         $melhorPontos = -1.0;
-
-        $rotacoes = $this->preProcessador->disponivel() ? [0, 90, 270, 180] : [0];
         foreach ($rotacoes as $rotacao) {
-            $preparada = $this->preProcessador->disponivel()
-                ? $this->preProcessador->preparar($caminho, $rotacao)
-                : $caminho;
-
+            $preparada = $usarGd ? $this->preProcessador->preparar($caminho, $rotacao) : $caminho;
             try {
-                foreach ($this->ocr->reconhecer($preparada) as $texto) {
-                    $cnh = $this->parser->parse($texto);
-                    $pontos = self::pontuacao($cnh);
-                    if ($pontos > $melhorPontos) {
-                        [$melhorTexto, $melhorCnh, $melhorPontos] = [$texto, $cnh, $pontos];
-                    }
-                }
+                $textos = array_values(array_filter(
+                    $this->ocr->reconhecer($preparada),
+                    static fn (string $t): bool => trim($t) !== ''
+                ));
             } finally {
                 if ($preparada !== $caminho) {
                     ArquivoTemporario::remover($preparada);
                 }
             }
 
-            if ($melhorCnh !== null && $melhorCnh->completude() >= self::COMPLETUDE_MINIMA) {
+            $pontos = -1.0;
+            $completude = 0.0;
+            foreach ($textos as $texto) {
+                $cnh = $this->parser->parse($texto);
+                $pontos = max($pontos, self::pontuacao($cnh));
+                $completude = max($completude, $cnh->completude());
+            }
+            if ($pontos > $melhorPontos) {
+                [$melhores, $melhorPontos] = [$textos, $pontos];
+            }
+            if ($completude >= self::COMPLETUDE_MINIMA) {
                 break; // orientação correta encontrada
             }
         }
 
-        return [$melhorTexto, $melhorCnh];
+        return $melhores;
+    }
+
+    /**
+     * Interpreta cada leitura e junta os resultados por votação campo a campo
+     * (cada modo do OCR acerta coisas diferentes).
+     *
+     * @param list<string> $textos
+     */
+    private function combinar(array $textos): CnhData
+    {
+        $resultados = array_map(fn (string $t): CnhData => $this->parser->parse($t), $textos);
+        usort($resultados, static fn (CnhData $a, CnhData $b): int => self::pontuacao($b) <=> self::pontuacao($a));
+
+        $base = CnhData::votar($resultados);
+        $this->parser->revalidar($base);
+        $base->origem = 'ocr';
+        $base->textoBruto = implode("\n\n----- outra leitura do OCR -----\n\n", $textos);
+
+        return $base;
     }
 
     private static function pontuacao(CnhData $cnh): float

@@ -21,6 +21,7 @@ final class ExtratorPdf
     public function __construct(
         private readonly string $pdftotext = 'pdftotext',
         private readonly string $pdftoppm = 'pdftoppm',
+        private readonly string $pdfimages = 'pdfimages',
         private readonly int $dpi = 300,
     ) {
     }
@@ -37,6 +38,41 @@ final class ExtratorPdf
         }
 
         throw new ExtracaoException('pdftotext não encontrado. Instale com: apt-get install poppler-utils');
+    }
+
+    /**
+     * Extrai as imagens embutidas no PDF (com "pdfimages"), na resolução
+     * original. A CNH-e oficial é um PDF cujo texto só tem o cabeçalho: a
+     * frente, o verso e a legenda/MRZ são imagens. Ler essas imagens direto é
+     * mais preciso do que fazer OCR da página inteira renderizada.
+     *
+     * Imagens pequenas (brasão, foto 3x4, QR-code) são ignoradas.
+     *
+     * @return array{pasta: string, imagens: list<string>} remova a pasta ao terminar
+     */
+    public function imagensEmbutidas(string $caminhoPdf, int $larguraMinima = 500, int $maxPaginas = 4): array
+    {
+        $pasta = ArquivoTemporario::criarPasta();
+        if (!Processo::existe($this->pdfimages)) {
+            return ['pasta' => $pasta, 'imagens' => []];
+        }
+
+        try {
+            Processo::executar([$this->pdfimages, '-png', '-l', (string) $maxPaginas, $caminhoPdf, $pasta . DIRECTORY_SEPARATOR . 'img'], 120);
+        } catch (ExtracaoException) {
+            return ['pasta' => $pasta, 'imagens' => []];
+        }
+
+        $imagens = [];
+        foreach (glob($pasta . DIRECTORY_SEPARATOR . 'img-*.png') ?: [] as $imagem) {
+            $tamanho = @getimagesize($imagem);
+            if ($tamanho !== false && $tamanho[0] >= $larguraMinima && $tamanho[1] >= $larguraMinima / 3) {
+                $imagens[] = $imagem;
+            }
+        }
+        sort($imagens);
+
+        return ['pasta' => $pasta, 'imagens' => $imagens];
     }
 
     /**

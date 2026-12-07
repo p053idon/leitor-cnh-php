@@ -70,6 +70,57 @@ final class CnhData
         return $preenchidos / \count(self::CAMPOS_PRINCIPAIS);
     }
 
+    /** Campos relacionados (RG + órgão + UF…) sempre vêm juntos, da mesma leitura. */
+    private const GRUPOS = [
+        ['nome'], ['cpf'], ['dataNascimento'], ['nacionalidade'],
+        ['localNascimento', 'ufNascimento'],
+        ['rgNumero', 'rgOrgaoEmissor', 'rgUf'],
+        ['nomePai', 'nomeMae'],
+        ['numeroRegistro'], ['categoria'], ['permissao'], ['acc'],
+        ['dataPrimeiraHabilitacao'], ['dataEmissao'], ['dataValidade'], ['observacoes'],
+        ['localEmissao', 'ufEmissao'], ['modelo'],
+    ];
+
+    /**
+     * Junta várias leituras do mesmo documento (ex.: modos diferentes do OCR).
+     * Em cada campo vence o valor em que mais leituras concordam; no empate,
+     * vale a ordem recebida (passe a melhor leitura primeiro). Uma leitura que
+     * não achou o campo não vota.
+     *
+     * @param non-empty-list<self> $leituras
+     */
+    public static function votar(array $leituras): self
+    {
+        $resultado = clone $leituras[0];
+
+        foreach (self::GRUPOS as $grupo) {
+            $votos = [];
+            $valores = [];
+            foreach ($leituras as $leitura) {
+                $valor = [];
+                foreach ($grupo as $campo) {
+                    $valor[$campo] = $leitura->{$campo};
+                }
+                if (array_filter($valor, static fn (?string $v): bool => $v !== null) === []) {
+                    continue;
+                }
+                $chave = json_encode($valor);
+                $votos[$chave] = ($votos[$chave] ?? 0) + 1;
+                $valores[$chave] ??= $valor;
+            }
+            if ($votos === []) {
+                continue;
+            }
+            // arsort mantém a ordem de chegada entre empatados.
+            arsort($votos);
+            foreach ($valores[array_key_first($votos)] as $campo => $valor) {
+                $resultado->{$campo} = $valor;
+            }
+        }
+
+        return $resultado;
+    }
+
     public function vencida(?\DateTimeInterface $hoje = null): bool
     {
         if ($this->dataValidade === null) {
