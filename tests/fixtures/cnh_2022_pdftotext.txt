@@ -1,0 +1,25 @@
+        REPÚBLICA FEDERATIVA DO BRASIL
+        CARTEIRA NACIONAL DE HABILITAÇÃO / DRIVER LICENSE / PERMISO DE CONDUCCIÓN
+
+                 1 NOME E SOBRENOME
+                 ANA BEATRIZ SOUZA LIMA
+                 2 PRIMEIRA HABILITAÇÃO
+                 12/01/2012
+                 3 DATA, LOCAL E UF DE NASCIMENTO
+                 22/07/1993, BELO HORIZONTE, MG
+                 4a DATA EMISSÃO       4b VALIDADE         ACC
+                 05/02/2024            04/02/2034
+                 4c DOC. IDENTIDADE/ÓRG. EMISSOR/UF
+                 MG12345678 SSP MG
+                 4d CPF                   5 Nº REGISTRO       9 CAT. HAB.
+                 111.444.777-35           98765432109         B
+                 6 NACIONALIDADE
+                 BRASILEIRO(A)
+                 7 FILIAÇÃO
+                 CARLOS EDUARDO LIMA
+                 FERNANDA SOUZA LIMA
+
+
+        I<BRA0987654321<<<<<<<<<<<<<<<
+        9307224F3402044BRA<<<<<<<<<<<6
+        LIMA<<ANA<BEATRIZ<SOUZA<<<<<<<

@@ -1,0 +1,30 @@
+                                   REPÚBLICA FEDERATIVA DO BRASIL
+                                    MINISTÉRIO DA INFRAESTRUTURA
+                                DEPARTAMENTO NACIONAL DE TRÂNSITO
+                              CARTEIRA NACIONAL DE HABILITAÇÃO
+
+                         NOME
+                         JOÃO CARLOS DA SILVA PEREIRA
+                         DOC. IDENTIDADE / ÓRG. EMISSOR / UF
+                         12.345.678-9 SSP SP
+                         CPF                    DATA NASCIMENTO
+                         529.982.247-25         15/03/1985
+                         FILIAÇÃO
+                         JOSÉ ANTÔNIO PEREIRA
+                         MARIA APARECIDA DA SILVA PEREIRA
+
+                         PERMISSÃO        ACC       CAT. HAB.
+                                                    AB
+    Nº REGISTRO          VALIDADE        1ª HABILITAÇÃO
+    01234567807          20/08/2031      10/05/2005
+
+    OBSERVAÇÕES
+    EAR
+
+                      ASSINATURA DO PORTADOR
+
+    LOCAL                                          DATA EMISSÃO
+    SÃO PAULO, SP                                  20/08/2021
+
+                      ASSINATURA DO EMISSOR
+                 VÁLIDA EM TODO O TERRITÓRIO NACIONAL
