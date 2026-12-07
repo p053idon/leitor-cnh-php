@@ -1,0 +1,33 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Uso: bin/ler-cnh arquivo.pdf|foto.jpg [--texto]
+ *   --texto  inclui o texto bruto extraído (depuração)
+ */
+
+foreach ([__DIR__ . '/../vendor/autoload.php', __DIR__ . '/../../../autoload.php'] as $autoload) {
+    if (is_file($autoload)) {
+        require $autoload;
+        break;
+    }
+}
+
+$argumentos = array_slice($argv, 1);
+$incluirTexto = in_array('--texto', $argumentos, true);
+$arquivos = array_values(array_filter($argumentos, static fn (string $a): bool => !str_starts_with($a, '--')));
+
+if ($arquivos === []) {
+    fwrite(STDERR, "Uso: ler-cnh <arquivo.pdf|foto.jpg> [--texto]\n");
+    exit(2);
+}
+
+try {
+    $cnh = LeitorCnh\LeitorCnh::criarPadrao()->ler($arquivos[0]);
+    echo $cnh->toJson($incluirTexto), PHP_EOL;
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Erro: ' . $e->getMessage() . PHP_EOL);
+    exit(1);
+}
