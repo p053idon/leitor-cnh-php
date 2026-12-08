@@ -94,13 +94,24 @@ Use `--texto` para incluir o texto bruto extraído (útil para depurar leituras 
 
 ## Motor de OCR
 
-Configurado por variáveis de ambiente em `LeitorCnh::criarPadrao()`:
+Configurado por variáveis de ambiente em `LeitorCnh::criarPadrao()`, todas opcionais:
 
 | Variável | Valor |
 |---|---|
-| `CNH_OCR` | `tesseract` (padrão, local e gratuito) ou `google` |
-| `GOOGLE_VISION_API_KEY` | chave da Cloud Vision API (quando `CNH_OCR=google`) |
+| `GOOGLE_VISION_ACTIVE` | `true` usa o Google Cloud Vision; `false` (padrão) usa o Tesseract, local e gratuito. Aceita também `1`/`0`, `sim`/`nao`, `on`/`off` e o nome em minúsculas (`google_vision_active`) |
+| `GOOGLE_VISION_API_KEY` | chave da Cloud Vision API; obrigatória quando `GOOGLE_VISION_ACTIVE=true` |
 | `TESSERACT_BIN` | caminho do executável, se não estiver no PATH |
+
+```bash
+GOOGLE_VISION_ACTIVE=true GOOGLE_VISION_API_KEY=sua_chave php bin/ler-cnh foto.jpg
+```
+
+Com `GOOGLE_VISION_ACTIVE=true` e sem a chave, ou com um valor que não seja verdadeiro/falso, o leitor falha logo
+na criação, com uma mensagem dizendo o que falta. Isso evita cair no Tesseract sem perceber.
+
+Para obter a chave: no console do Google Cloud, crie um projeto, ative o faturamento e a **Cloud Vision API**, e
+crie uma chave em *APIs e serviços → Credenciais*. Restrinja a chave à Cloud Vision API (e, se possível, ao IP do
+servidor). Não coloque a chave no código nem no repositório: defina a variável no ambiente do servidor.
 
 O Tesseract vai bem com fotos nítidas e bem enquadradas. Para fotos de celular com reflexo, sombra ou
 perspectiva, o Google Vision é bem mais preciso — mas a imagem da CNH sai do seu servidor; avalie isso à luz da LGPD.

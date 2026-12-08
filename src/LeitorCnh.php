@@ -47,24 +47,56 @@ final class LeitorCnh
     }
 
     /**
-     * Configuração por variáveis de ambiente:
-     *   CNH_OCR=tesseract (padrão) | google
-     *   GOOGLE_VISION_API_KEY=...      (quando CNH_OCR=google)
-     *   TESSERACT_BIN=/usr/bin/tesseract
+     * Configuração por variáveis de ambiente (todas opcionais):
+     *   GOOGLE_VISION_ACTIVE=true|false  usa o Google Cloud Vision no OCR (padrão: false = Tesseract)
+     *   GOOGLE_VISION_API_KEY=...        obrigatória quando GOOGLE_VISION_ACTIVE=true
+     *   TESSERACT_BIN=/usr/bin/tesseract caminho do Tesseract, se não estiver no PATH
+     *
+     * @param array<string, string>|null $ambiente variáveis a usar no lugar de getenv() (útil em testes)
      */
-    public static function criarPadrao(): self
+    public static function criarPadrao(?array $ambiente = null): self
     {
-        $motor = strtolower((string) (getenv('CNH_OCR') ?: 'tesseract'));
-        if ($motor === 'google') {
-            $chave = (string) getenv('GOOGLE_VISION_API_KEY');
+        $ler = static function (string $nome) use ($ambiente): string {
+            if ($ambiente !== null) {
+                return trim((string) ($ambiente[$nome] ?? $ambiente[strtolower($nome)] ?? ''));
+            }
+            $valor = getenv($nome);
+            if ($valor === false) {
+                $valor = getenv(strtolower($nome)); // aceita também google_vision_active
+            }
+
+            return trim((string) $valor);
+        };
+
+        if (self::booleano($ler('GOOGLE_VISION_ACTIVE'), 'GOOGLE_VISION_ACTIVE')) {
+            $chave = $ler('GOOGLE_VISION_API_KEY');
             if ($chave === '') {
-                throw new \InvalidArgumentException('Defina GOOGLE_VISION_API_KEY para usar CNH_OCR=google.');
+                throw new \InvalidArgumentException('GOOGLE_VISION_ACTIVE=true exige a variável GOOGLE_VISION_API_KEY.');
             }
 
             return new self(new GoogleVisionOcr($chave));
         }
 
-        return new self(new TesseractOcr((string) (getenv('TESSERACT_BIN') ?: 'tesseract')));
+        $tesseract = $ler('TESSERACT_BIN');
+
+        return new self(new TesseractOcr($tesseract !== '' ? $tesseract : 'tesseract'));
+    }
+
+    /**
+     * Motor de OCR em uso (TesseractOcr, GoogleVisionOcr…).
+     */
+    public function motorOcr(): OcrEngine
+    {
+        return $this->ocr;
+    }
+
+    private static function booleano(string $valor, string $nome): bool
+    {
+        return match (strtolower($valor)) {
+            '', '0', 'false', 'no', 'nao', 'não', 'off' => false,
+            '1', 'true', 'yes', 'sim', 'on' => true,
+            default => throw new \InvalidArgumentException(sprintf('Valor inválido para %s: "%s". Use true ou false.', $nome, $valor)),
+        };
     }
 
     /**
